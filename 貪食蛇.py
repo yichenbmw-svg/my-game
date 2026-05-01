@@ -2,6 +2,7 @@ import pygame
 import random
 import sys
 import math
+import asyncio
 
 # =========================================
 #   🐍  貪食蛇  ─  Pygame 版
@@ -9,15 +10,15 @@ import math
 # =========================================
 
 # ---------- 視窗與格子設定 ----------
-CELL      = 28          # 每格像素
+CELL      = 28
 COLS      = 22
 ROWS      = 20
-W         = COLS * CELL                  # 616
-H         = ROWS * CELL + 90             # 遊戲區 + HUD
+W         = COLS * CELL
+H         = ROWS * CELL + 90
 FPS       = 10
 WIN_SCORE = 10
 
-# ---------- 色盤（霓虹暗黑風）----------
+# ---------- 色盤 ----------
 BG         = (10,  12,  20)
 GRID_COL   = (20,  25,  40)
 SNAKE_HEAD = (0,   255, 180)
@@ -31,7 +32,6 @@ ACCENT     = (0,   255, 180)
 GOLD       = (255, 210, 60)
 DIM        = (80,  90,  120)
 
-# ---------- 方向 ----------
 UP    = ( 0, -1)
 DOWN  = ( 0,  1)
 LEFT  = (-1,  0)
@@ -40,14 +40,10 @@ RIGHT = ( 1,  0)
 def opposite(d1, d2):
     return (d1[0] + d2[0] == 0) and (d1[1] + d2[1] == 0)
 
-
-# ---------- 畫輔助函式 ----------
-
 def draw_rounded_rect(surf, color, rect, r=8):
     pygame.draw.rect(surf, color, rect, border_radius=r)
 
 def draw_glow(surf, color, center, radius, alpha=60):
-    """畫光暈（用多個半透明圓模擬）"""
     glow_surf = pygame.Surface((radius*4, radius*4), pygame.SRCALPHA)
     for i in range(4, 0, -1):
         a = alpha // i
@@ -61,8 +57,6 @@ def draw_grid(surf):
     for y in range(0, ROWS * CELL + 1, CELL):
         pygame.draw.line(surf, GRID_COL, (0, y), (COLS * CELL, y))
 
-
-# ---------- 蛇 ----------
 
 class Snake:
     def __init__(self):
@@ -106,13 +100,11 @@ class Snake:
             idx = n - 1 - i
             rect = pygame.Rect(bx * CELL + 2, by * CELL + 2, CELL - 4, CELL - 4)
             if idx == 0:
-                # 頭：亮色 + 微脈衝
                 pulse = int(math.sin(tick * 0.2) * 4)
                 r = pygame.Rect(bx*CELL+1, by*CELL+1, CELL-2+pulse, CELL-2+pulse)
                 r.center = (bx*CELL + CELL//2, by*CELL + CELL//2)
                 draw_rounded_rect(surf, SNAKE_OUT, r.inflate(4, 4), 6)
                 draw_rounded_rect(surf, SNAKE_HEAD, r, 6)
-                # 眼睛
                 dx, dy = self.direction
                 ex = bx*CELL + CELL//2 + dx*6
                 ey = by*CELL + CELL//2 + dy*6
@@ -123,7 +115,6 @@ class Snake:
                     pygame.draw.circle(surf, (10,12,20), (ex2, ey2), 3)
                     pygame.draw.circle(surf, (255,255,255), (ex2-1, ey2-1), 1)
             else:
-                # 身體：漸層暗
                 t = idx / max(n - 1, 1)
                 g = int(200 - t * 100)
                 body_col = (0, g, int(g * 0.65))
@@ -131,8 +122,6 @@ class Snake:
                 draw_rounded_rect(surf, out_col, rect.inflate(4,4), 5)
                 draw_rounded_rect(surf, body_col, rect, 5)
 
-
-# ---------- 食物 ----------
 
 class Food:
     def __init__(self, snake_body):
@@ -161,40 +150,31 @@ class Food:
         pygame.draw.circle(surf, (255,160,170), (cx-3, cy-3), r//3)
 
 
-# ---------- HUD ----------
-
 def draw_hud(surf, score, font_big, font_sm, high_score):
     hud_rect = pygame.Rect(0, ROWS * CELL, W, 90)
     pygame.draw.rect(surf, HUD_BG, hud_rect)
     pygame.draw.line(surf, ACCENT, (0, ROWS*CELL), (W, ROWS*CELL), 2)
 
-    # 進度條
     bar_x, bar_y = 20, ROWS*CELL + 20
     bar_w, bar_h  = W - 40, 14
     pygame.draw.rect(surf, GRID_COL, (bar_x, bar_y, bar_w, bar_h), border_radius=7)
     fill_w = int(bar_w * min(score, WIN_SCORE) / WIN_SCORE)
     if fill_w > 0:
         pygame.draw.rect(surf, ACCENT, (bar_x, bar_y, fill_w, bar_h), border_radius=7)
-    # 分隔線
     seg_w = bar_w // WIN_SCORE
     for i in range(1, WIN_SCORE):
         sx = bar_x + i * seg_w
         pygame.draw.line(surf, BG, (sx, bar_y), (sx, bar_y + bar_h), 2)
 
-    # 分數文字
     score_txt = font_big.render(f"{score}  /  {WIN_SCORE}", True, TEXT_COL)
     surf.blit(score_txt, (bar_x, ROWS*CELL + 42))
 
-    # 最高分
     hs_txt = font_sm.render(f"最高分  {high_score}", True, DIM)
     surf.blit(hs_txt, (W - hs_txt.get_width() - 20, ROWS*CELL + 48))
 
-    # 操作提示
     tip = font_sm.render("方向鍵移動　P 暫停　R 重來", True, DIM)
     surf.blit(tip, (W//2 - tip.get_width()//2, ROWS*CELL + 70))
 
-
-# ---------- 覆蓋畫面 ----------
 
 def draw_overlay(surf, font_title, font_sub, title, lines, color=TEXT_COL):
     overlay = pygame.Surface((W, ROWS*CELL), pygame.SRCALPHA)
@@ -209,15 +189,12 @@ def draw_overlay(surf, font_title, font_sub, title, lines, color=TEXT_COL):
         surf.blit(s, (W//2 - s.get_width()//2, ROWS*CELL//2 - 20 + i*36))
 
 
-# ---------- 主程式 ----------
-
-def main():
+async def main():
     pygame.init()
     screen = pygame.display.set_mode((W, H))
     pygame.display.set_caption("🐍 貪食蛇  ─  吃到 10 分就贏！")
     clock = pygame.time.Clock()
 
-    # 字型
     font_title = pygame.font.SysFont("microsoftyahei", 52, bold=True)
     font_big   = pygame.font.SysFont("microsoftyahei", 26, bold=True)
     font_sub   = pygame.font.SysFont("microsoftyahei", 22)
@@ -228,18 +205,17 @@ def main():
     def reset():
         s = Snake()
         f = Food(s.body)
-        return s, f, 0, False, False  # snake, food, score, paused, dead
+        return s, f, 0
 
-    snake, food, score, paused, dead = reset()
+    snake, food, score = reset()
     won   = False
     tick  = 0
-    state = "start"   # start / play / pause / dead / win
+    state = "start"
 
     while True:
         clock.tick(FPS)
         tick += 1
 
-        # ---------- 事件 ----------
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 pygame.quit(); sys.exit()
@@ -255,21 +231,20 @@ def main():
                     if event.key == pygame.K_RIGHT: snake.turn(RIGHT)
                     if event.key == pygame.K_p:     state = "pause"
                     if event.key == pygame.K_r:
-                        snake, food, score, _, _ = reset()
+                        snake, food, score = reset()
                         won = False; state = "play"
 
                 elif state == "pause":
                     if event.key == pygame.K_p:     state = "play"
                     if event.key == pygame.K_r:
-                        snake, food, score, _, _ = reset()
+                        snake, food, score = reset()
                         won = False; state = "play"
 
                 elif state in ("dead", "win"):
                     if event.key == pygame.K_r:
-                        snake, food, score, _, _ = reset()
+                        snake, food, score = reset()
                         won = False; state = "play"
 
-        # ---------- 更新 ----------
         if state == "play":
             snake.move()
             food.update()
@@ -287,7 +262,6 @@ def main():
             if snake.check_wall() or snake.check_self():
                 state = "dead"
 
-        # ---------- 繪製 ----------
         screen.fill(BG)
         draw_grid(screen)
         food.draw(screen)
@@ -297,8 +271,7 @@ def main():
         if state == "start":
             draw_overlay(screen, font_title, font_sub,
                 "🐍  貪食蛇",
-                ["吃掉 10 顆食物即獲勝！",
-                 "按任意鍵開始"])
+                ["吃掉 10 顆食物即獲勝！", "按任意鍵開始"])
 
         elif state == "pause":
             draw_overlay(screen, font_title, font_sub,
@@ -308,42 +281,17 @@ def main():
         elif state == "dead":
             draw_overlay(screen, font_title, font_sub,
                 "💀  撞到了！",
-                [f"得分：{score} / {WIN_SCORE}",
-                 "按 R 重新開始"],
+                [f"得分：{score} / {WIN_SCORE}", "按 R 重新開始"],
                 color=(255, 80, 100))
 
         elif state == "win":
             draw_overlay(screen, font_title, font_sub,
                 "🎊  你贏了！",
-                [f"吃了 {score} 顆食物！",
-                 "按 R 再玩一次"],
+                [f"吃了 {score} 顆食物！", "按 R 再玩一次"],
                 color=GOLD)
 
         pygame.display.flip()
+        await asyncio.sleep(0)  # pygbag 需要這行
 
 
-if __name__ == "__main__":
-    main()
-
-    import asyncio
-    import pygame
-
-
-    async def main():
-        pygame.init()
-        screen = pygame.display.set_mode((800, 600))
-        clock = pygame.time.Clock()
-
-        running = True
-        while running:
-            for event in pygame.event.get():
-                if event.type == pygame.QUIT:
-                    running = False
-
-            screen.fill((0, 0, 0))
-            pygame.display.flip()
-            await asyncio.sleep(0)  # ← 這行很重要，不能少！
-            clock.tick(60)
-
-
-    asyncio.run(main())
+asyncio.run(main())
